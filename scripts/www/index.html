@@ -1,0 +1,705 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>提示词模板生成器</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui, sans-serif;}
+body{background:#f4f5f7;color:#222;padding:8px;font-size:14px;}
+button{border:none;border-radius:6px;background:#3671d9;color:#fff;padding:8px 10px;font-size:14px;cursor:pointer;}
+button:active{background:#2858b3;}
+button.danger{background:#dd4444;}
+button.ghost{background:#6c7580;}
+input, textarea, select{border:1px solid #ccc;border-radius:6px;padding:8px;font-size:14px;width:100%;}
+.container{max-width:100%;}
+.top-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;}
+.search-wrap{position:relative;flex:1;min-width:140px;}
+#tplSearch{width:100%;}
+.tpl-dropdown{position:absolute;left:0;top:calc(100% + 4px);width:100%;background:#fff;border:1px solid #ccc;border-radius:6px;max-height:220px;overflow-y:auto;z-index:10;display:none;}
+.tpl-item{padding:8px 10px;cursor:pointer;}
+.tpl-item:hover{background:#eef4ff;}
+.row{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;}
+.col{flex:1;min-width:280px;}
+label{display:block;margin:4px 0;font-weight:500;}
+textarea{min-height:160px;resize:vertical;}
+.param-item{display:grid;grid-template-columns:90px 1fr;gap:6px;align-items:start;margin:8px 0;}
+.param-item > label{width:90px;margin:0;white-space:nowrap;padding-top:6px;}
+.param-item > .ctrl{min-width:0;}
+.param-item input,.param-item select{flex:1;}
+.param-item textarea{min-height:60px;resize:vertical;}
+.check-row{display:flex;align-items:center;gap:6px;}
+.check-row input{width:auto;}
+.multi-box{display:flex;flex-direction:column;gap:4px;max-height:120px;overflow-y:auto;border:1px solid #eee;border-radius:6px;padding:6px;}
+.bottom-area{margin-top:10px;}
+.modal-mask{position:fixed;inset:0;background:rgba(0,0,0,0.5);display:none;align-items:center;justify-content:center;padding:10px;z-index:99;}
+.modal{background:#fff;border-radius:10px;padding:14px;width:100%;max-width:500px;max-height:88vh;overflow-y:auto;}
+.modal h3{margin-bottom:10px;}
+.param-list-item{padding:6px 8px;border:1px solid #ddd;border-radius:6px;margin:4px 0;cursor:pointer;}
+.param-list-item.active{background:#e8f0fe;border-color:#3671d9;}
+.modal-btn-row{display:flex;gap:6px;margin-top:12px;justify-content:flex-end;flex-wrap:wrap;}
+.tip{color:#666;font-size:12px;margin:4px 0;}
+.hidden{display:none;}
+#backupText{min-height:200px;font-family:monospace;font-size:12px;}
+.link-box{border:1px solid #ddd;border-radius:6px;padding:8px;margin-top:6px;}
+.link-row{display:grid;grid-template-columns:90px 1fr;gap:6px;margin:6px 0;align-items:center;}
+.link-row label{margin:0;white-space:nowrap;}
+</style>
+</head>
+<body>
+<div class="container">
+    <div class="top-bar">
+        <div class="search-wrap">
+            <input id="tplSearch" placeholder="点击选择模板 / 输入搜索">
+            <div class="tpl-dropdown" id="tplDropdown"></div>
+        </div>
+        <button onclick="createTemplate()">新建</button>
+        <button onclick="saveTemplate()">保存</button>
+        <button class="danger" onclick="deleteTemplate()">删除</button>
+        <button onclick="openParamEditor()">管理参数</button>
+        <button class="ghost" onclick="openExport()">导出备份</button>
+        <button class="ghost" onclick="openImport()">导入备份</button>
+    </div>
+
+    <div class="row">
+        <div class="col">
+            <label>模板文本（占位符 {参数名}）</label>
+            <textarea id="tplText"></textarea>
+        </div>
+        <div class="col">
+            <label>参数输入区（下拉可随机）</label>
+            <div id="paramWrap"></div>
+        </div>
+    </div>
+
+    <div class="bottom-area">
+        <div class="top-bar">
+            <button onclick="generatePrompt()">生成提示词</button>
+            <button onclick="copyResult()">复制结果</button>
+        </div>
+        <label>输出结果</label>
+        <textarea id="outText" readonly></textarea>
+    </div>
+</div>
+
+<!-- 参数编辑弹窗 -->
+<div class="modal-mask" id="paramModal">
+    <div class="modal">
+        <h3>参数管理｜可视化联动配置</h3>
+        <label>参数名称</label>
+        <input id="edName">
+        <label>参数类型</label>
+        <select id="edType">
+            <option value="text">text 单行文本</option>
+            <option value="textarea">textarea 多行文本</option>
+            <option value="select">select 下拉</option>
+            <option value="multiselect">multiselect 多选</option>
+        </select>
+        <label>固定选项（逗号分隔，联动时失效）</label>
+        <input id="edOptions">
+        <label>默认值（多选用逗号分隔，留空=不预选）</label>
+        <input id="edDefault">
+        <label class="check-row">
+            <input type="checkbox" id="edAllowEmpty"> 允许空选项（仅下拉生效）
+        </label>
+
+        <div class="link-box hidden" id="edLinkBox">
+            <label>联动配置（仅下拉可用）</label>
+            <div class="link-row">
+                <label>上级参数：</label>
+                <select id="edParent"></select>
+            </div>
+            <div id="edLinkRows"></div>
+            <div class="tip">上级每个选项对应一组子选项，逗号分隔；留空表示该上级选项下无子选项。</div>
+        </div>
+
+        <div class="tip">点击下方列表选中参数后修改</div>
+        <div id="paramListWrap"></div>
+        <div class="modal-btn-row">
+            <button onclick="addUpdateParam()">新增/更新</button>
+            <button class="danger" onclick="delSelectedParam()">删除选中</button>
+            <button onclick="closeParamEditor()">确定</button>
+        </div>
+    </div>
+</div>
+
+<!-- 导出弹窗 -->
+<div class="modal-mask" id="exportModal">
+    <div class="modal">
+        <h3>导出备份（JSON）</h3>
+        <div class="tip">若手机无法自动下载，请长按下方文本全选复制，粘贴到电脑保存为 .json 文件即可。</div>
+        <textarea id="backupText" readonly></textarea>
+        <div class="modal-btn-row">
+            <button onclick="copyBackup()">复制JSON</button>
+            <button class="ghost" onclick="tryDownloadBackup()">尝试下载文件</button>
+            <button onclick="closeModal('exportModal')">关闭</button>
+        </div>
+    </div>
+</div>
+
+<!-- 导入弹窗 -->
+<div class="modal-mask" id="importModal">
+    <div class="modal">
+        <h3>导入备份（JSON）</h3>
+        <div class="tip">方式一：粘贴备份JSON文本后点导入；方式二：选择本地 .json 文件。</div>
+        <textarea id="importText" placeholder="把备份JSON粘贴到这里..."></textarea>
+        <div class="modal-btn-row">
+            <button onclick="document.getElementById('importFile').click()">选择文件</button>
+            <input type="file" id="importFile" accept=".json,application/json" class="hidden" onchange="importFile(event)">
+            <button onclick="importFromText()">粘贴文本导入</button>
+            <button class="ghost" onclick="closeModal('importModal')">取消</button>
+        </div>
+    </div>
+</div>
+
+<script>
+const STORAGE_KEY = "prompt_tpl_store";
+const RANDOM_LABEL = "随机";
+
+let currentTplName = "";
+let paramConfigs = [];
+let selectedParamIndex = -1;
+
+// 编辑器内联动草稿：{ 上级选项: [子选项...] }
+let linkMapDraft = {};
+
+const searchInput = document.getElementById("tplSearch");
+const dropdown = document.getElementById("tplDropdown");
+
+function getStore(){
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+}
+function saveStore(store){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+}
+function getTplList(){
+    return Object.keys(getStore()).sort();
+}
+
+// 下拉候选
+function renderTplDropdown(filterKw=""){
+    const kw = filterKw.toLowerCase().trim();
+    const list = getTplList().filter(n=>n.toLowerCase().includes(kw));
+    dropdown.innerHTML = "";
+    if(list.length===0){ dropdown.style.display="none"; return; }
+    list.forEach(name=>{
+        const div = document.createElement("div");
+        div.className = "tpl-item";
+        div.innerText = name;
+        div.onclick = ()=>{ loadTemplate(name); dropdown.style.display="none"; };
+        dropdown.appendChild(div);
+    });
+    dropdown.style.display="block";
+}
+searchInput.addEventListener("focus",()=>renderTplDropdown(searchInput.value));
+searchInput.addEventListener("input",()=>renderTplDropdown(searchInput.value));
+document.addEventListener("click",(e)=>{
+    if(!searchInput.contains(e.target) && !dropdown.contains(e.target)) dropdown.style.display="none";
+});
+
+function loadTemplate(name){
+    const store = getStore();
+    if(!store[name]) return;
+    currentTplName = name;
+    searchInput.value = name;
+    document.getElementById("tplText").value = store[name].content || "";
+    paramConfigs = (store[name].params || []).map(normalizeParam);
+    renderParamInputs();
+}
+
+function createTemplate(){
+    const name = prompt("输入模板名称：");
+    if(!name || !name.trim()) return;
+    const n = name.trim();
+    currentTplName = n;
+    searchInput.value = n;
+    document.getElementById("tplText").value = "";
+    paramConfigs = [];
+    renderParamInputs();
+    saveTemplate();
+}
+
+function saveTemplate(){
+    if(!currentTplName){ alert("请先新建或选中模板"); return; }
+    const store = getStore();
+    store[currentTplName] = {
+        content: document.getElementById("tplText").value,
+        params: paramConfigs
+    };
+    saveStore(store);
+    alert("保存成功");
+    renderTplDropdown(searchInput.value);
+}
+
+function deleteTemplate(){
+    if(!currentTplName) return;
+    if(!confirm(`确定删除模板【${currentTplName}】？`)) return;
+    const store = getStore();
+    delete store[currentTplName];
+    saveStore(store);
+    currentTplName = "";
+    paramConfigs = [];
+    searchInput.value = "";
+    document.getElementById("tplText").value = "";
+    document.getElementById("outText").value = "";
+    renderParamInputs();
+    renderTplDropdown("");
+}
+
+// ========== 主界面参数渲染 ==========
+function getParamConfig(paramName){
+    return paramConfigs.find(p=>p.name===paramName) || null;
+}
+
+// 下拉选项：空 → 随机 → 业务选项
+function renderSelectOptions(el, opts, allowEmpty, defaultValue, withRandom){
+    el.innerHTML = "";
+    const list = [];
+    if(allowEmpty) list.push("");
+    if(withRandom) list.push(RANDOM_LABEL);
+    opts.forEach(o=>{ if(o !== RANDOM_LABEL) list.push(o); });
+
+    list.forEach(opt=>{
+        const op = document.createElement("option");
+        op.value = opt;
+        op.innerText = opt === "" ? "（空）" : opt;
+        el.appendChild(op);
+    });
+
+    if(defaultValue !== undefined && defaultValue !== null && list.includes(defaultValue)){
+        el.value = defaultValue;
+    } else {
+        el.value = "";
+    }
+}
+
+// 生成时把“随机”解析成真实值（排除空值和“随机”本身）
+function resolveRandomSelect(el){
+    if(el.value !== RANDOM_LABEL) return el.value;
+    const pool = Array.from(el.options)
+        .map(o=>o.value)
+        .filter(v=>v !== "" && v !== RANDOM_LABEL);
+    if(pool.length === 0) return "";
+    return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function renderMultiBox(boxEl, opts, defaults){
+    boxEl.innerHTML = "";
+    const defs = Array.isArray(defaults) ? defaults : [];
+    opts.forEach(opt=>{
+        const lab = document.createElement("label");
+        lab.className = "check-row";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = opt;
+        cb.dataset.name = boxEl.dataset.paramName;
+        cb.dataset.type = "multiselect";
+        if(defs.includes(opt)) cb.checked = true;
+        lab.appendChild(cb);
+        lab.appendChild(document.createTextNode(opt));
+        boxEl.appendChild(lab);
+    });
+}
+
+function buildParamControl(p, ctrl){
+    if(p.type === "text"){
+        const el = document.createElement("input");
+        el.type = "text";
+        el.value = p.default || "";
+        el.dataset.name = p.name;
+        el.dataset.type = "text";
+        ctrl.appendChild(el);
+    } else if(p.type === "textarea"){
+        const el = document.createElement("textarea");
+        el.rows = 4;
+        el.value = p.default || "";
+        el.dataset.name = p.name;
+        el.dataset.type = "textarea";
+        ctrl.appendChild(el);
+    } else if(p.type === "select"){
+        const el = document.createElement("select");
+        el.dataset.name = p.name;
+        el.dataset.type = "select";
+        if(!p.parent_param){
+            renderSelectOptions(el, p.options || [], p.allow_empty, p.default || "", true);
+        } else {
+            renderSelectOptions(el, [], p.allow_empty, "", true);
+        }
+        ctrl.appendChild(el);
+    } else if(p.type === "multiselect"){
+        const box = document.createElement("div");
+        box.className = "multi-box";
+        box.dataset.paramName = p.name;
+        if(!p.parent_param){
+            renderMultiBox(box, p.options || [], p.default || []);
+        } else {
+            renderMultiBox(box, [], []);
+        }
+        ctrl.appendChild(box);
+    }
+}
+
+function renderParamInputs(){
+    const wrap = document.getElementById("paramWrap");
+    wrap.innerHTML = "";
+    paramConfigs.forEach(p=>{
+        const div = document.createElement("div");
+        div.className = "param-item";
+        div.dataset.param = p.name;
+        const lab = document.createElement("label");
+        const linkFlag = p.parent_param ? " [联动]" : "";
+        lab.innerText = p.name + ":" + linkFlag;
+        div.appendChild(lab);
+
+        const ctrl = document.createElement("div");
+        ctrl.className = "ctrl";
+        buildParamControl(p, ctrl);
+        div.appendChild(ctrl);
+        wrap.appendChild(div);
+    });
+    bindLinkedParents();
+}
+
+// 联动：父级 select 变化时刷新所有子级（子级下拉同样带“随机”）
+function refreshLinkedChild(childName){
+    const childCfg = getParamConfig(childName);
+    if(!childCfg || !childCfg.parent_param) return;
+    const parentCfg = getParamConfig(childCfg.parent_param);
+    if(!parentCfg) return;
+
+    const parentEl = document.querySelector(`#paramWrap [data-name="${CSS.escape(childCfg.parent_param)}"][data-type="select"]`);
+    if(!parentEl) return;
+    const parentVal = parentEl.value;
+    const linkMap = childCfg.link_map || {};
+    const newOpts = linkMap[parentVal] || [];
+
+    const row = document.querySelector(`#paramWrap [data-param="${CSS.escape(childName)}"] .ctrl`);
+    if(!row) return;
+    row.innerHTML = "";
+
+    if(childCfg.type === "select"){
+        const el = document.createElement("select");
+        el.dataset.name = childName;
+        el.dataset.type = "select";
+        renderSelectOptions(el, newOpts, childCfg.allow_empty, "", true);
+        row.appendChild(el);
+    } else if(childCfg.type === "multiselect"){
+        const box = document.createElement("div");
+        box.className = "multi-box";
+        box.dataset.paramName = childName;
+        renderMultiBox(box, newOpts, []);
+        row.appendChild(box);
+    }
+}
+
+function bindLinkedParents(){
+    paramConfigs.forEach(childCfg=>{
+        if(!childCfg.parent_param) return;
+        const parentEl = document.querySelector(`#paramWrap [data-name="${CSS.escape(childCfg.parent_param)}"][data-type="select"]`);
+        if(!parentEl) return;
+        parentEl.addEventListener("change", ()=>refreshLinkedChild(childCfg.name));
+    });
+}
+
+// ========== 参数弹窗 ==========
+function openParamEditor(){
+    selectedParamIndex = -1;
+    linkMapDraft = {};
+    refreshParamList();
+    refreshParentOptions();
+    onEditorTypeChange();
+    document.getElementById("paramModal").style.display = "flex";
+}
+function closeParamEditor(){
+    document.getElementById("paramModal").style.display = "none";
+    renderParamInputs();
+    saveTemplate();
+}
+
+function refreshParentOptions(){
+    const curName = document.getElementById("edName").value.trim();
+    const cb = document.getElementById("edParent");
+    cb.innerHTML = "";
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.innerText = "（无上级）";
+    cb.appendChild(empty);
+    paramConfigs.forEach(p=>{
+        if(p.name === curName) return;
+        const op = document.createElement("option");
+        op.value = p.name;
+        op.innerText = p.name;
+        cb.appendChild(op);
+    });
+}
+
+function onEditorTypeChange(){
+    const ptype = document.getElementById("edType").value;
+    const linkBox = document.getElementById("edLinkBox");
+    if(ptype === "select" || ptype === "multiselect"){
+        linkBox.classList.remove("hidden");
+        refreshLinkRows();
+    } else {
+        linkBox.classList.add("hidden");
+        document.getElementById("edParent").value = "";
+        linkMapDraft = {};
+        document.getElementById("edLinkRows").innerHTML = "";
+    }
+}
+
+function getParentOptions(){
+    const parentName = document.getElementById("edParent").value;
+    if(!parentName) return [];
+    const parentCfg = getParamConfig(parentName);
+    return parentCfg ? (parentCfg.options || []) : [];
+}
+
+function refreshLinkRows(){
+    const box = document.getElementById("edLinkRows");
+    box.innerHTML = "";
+    const opts = getParentOptions();
+    if(opts.length === 0){
+        const tip = document.createElement("div");
+        tip.className = "tip";
+        tip.innerText = "上级参数暂无选项，请先在上级参数里配置固定选项。";
+        box.appendChild(tip);
+        return;
+    }
+    opts.forEach(opt=>{
+        const row = document.createElement("div");
+        row.className = "link-row";
+        const lab = document.createElement("label");
+        lab.innerText = opt + " →";
+        const ent = document.createElement("input");
+        ent.type = "text";
+        ent.value = (linkMapDraft[opt] || []).join(",");
+        ent.oninput = ()=>{
+            linkMapDraft[opt] = ent.value.split(",").map(x=>x.trim()).filter(x=>x);
+        };
+        row.appendChild(lab);
+        row.appendChild(ent);
+        box.appendChild(row);
+    });
+}
+
+function refreshParamList(){
+    const wrap = document.getElementById("paramListWrap");
+    wrap.innerHTML = "";
+    paramConfigs.forEach((p,idx)=>{
+        const item = document.createElement("div");
+        const emptyFlag = p.type==="select" && p.allow_empty ? " [可空]" : "";
+        const linkFlag = p.parent_param ? " [联动]" : "";
+        let defaultText = p.default;
+        if(Array.isArray(defaultText)) defaultText = defaultText.join(",");
+        item.className = "param-list-item" + (idx===selectedParamIndex?" active":"");
+        item.innerText = `${p.name} [${p.type}]${linkFlag} def:${defaultText||""}${emptyFlag}`;
+        item.onclick = ()=>{
+            selectedParamIndex = idx;
+            document.getElementById("edName").value = p.name;
+            document.getElementById("edType").value = p.type;
+            document.getElementById("edOptions").value = (p.options||[]).join(",");
+            const defVal = Array.isArray(p.default) ? p.default.join(",") : (p.default||"");
+            document.getElementById("edDefault").value = defVal;
+            document.getElementById("edAllowEmpty").checked = !!p.allow_empty;
+            document.getElementById("edParent").value = p.parent_param || "";
+            linkMapDraft = Object.assign({}, p.link_map || {});
+            refreshParentOptions();
+            document.getElementById("edParent").value = p.parent_param || "";
+            onEditorTypeChange();
+            refreshParamList();
+        };
+        wrap.appendChild(item);
+    });
+}
+
+document.getElementById("edType").addEventListener("change", onEditorTypeChange);
+document.getElementById("edParent").addEventListener("change", ()=>{
+    linkMapDraft = {};
+    refreshLinkRows();
+});
+
+function addUpdateParam(){
+    const name = document.getElementById("edName").value.trim();
+    if(!name){ alert("参数名不能为空"); return; }
+    const type = document.getElementById("edType").value;
+    const optStr = document.getElementById("edOptions").value.trim();
+    // “随机”是系统保留项，不写入固定选项
+    const opts = optStr.split(",").map(x=>x.trim()).filter(x=>x && x !== RANDOM_LABEL);
+    const defStr = document.getElementById("edDefault").value.trim();
+    const defVal = type === "multiselect"
+        ? defStr.split(",").map(x=>x.trim()).filter(x=>x && x !== RANDOM_LABEL)
+        : defStr;
+    const allowEmpty = document.getElementById("edAllowEmpty").checked;
+    const parentParam = (type === "select" || type === "multiselect")
+        ? document.getElementById("edParent").value.trim()
+        : "";
+
+    const newP = {
+        name,
+        type,
+        options: opts,
+        default: defVal,
+        allow_empty: allowEmpty,
+        parent_param: parentParam,
+        link_map: parentParam ? Object.assign({}, linkMapDraft) : {}
+    };
+
+    let found = -1;
+    for(let i=0;i<paramConfigs.length;i++){
+        if(paramConfigs[i].name === name){ found=i; break; }
+    }
+    if(found>=0) paramConfigs[found]=newP; else paramConfigs.push(newP);
+    selectedParamIndex=-1;
+    linkMapDraft = {};
+    refreshParentOptions();
+    refreshParamList();
+}
+
+function delSelectedParam(){
+    if(selectedParamIndex<0) return;
+    paramConfigs.splice(selectedParamIndex,1);
+    selectedParamIndex=-1;
+    refreshParamList();
+}
+
+// ========== 生成 & 复制 ==========
+function collectParamData(){
+    const data = {};
+    document.querySelectorAll("#paramWrap [data-name]").forEach(el=>{
+        const name = el.dataset.name;
+        if(el.dataset.type === "multiselect"){
+            data[name] = data[name] || [];
+            if(el.checked) data[name].push(el.value);
+        } else if(el.dataset.type === "select"){
+            // 选中“随机”时，从当前可选池里随机取一项
+            data[name] = resolveRandomSelect(el);
+        } else {
+            data[name] = el.value;
+        }
+    });
+    Object.keys(data).forEach(k=>{
+        if(Array.isArray(data[k])) data[k] = data[k].join(", ");
+    });
+    return data;
+}
+
+function generatePrompt(){
+    const tpl = document.getElementById("tplText").value;
+    const data = collectParamData();
+    let res = tpl;
+    for(const k in data){
+        res = res.replace(new RegExp("\\{"+k.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\}","g"), data[k]);
+    }
+    document.getElementById("outText").value = res;
+}
+async function copyResult(){
+    const txt = document.getElementById("outText").value.trim();
+    if(!txt) return;
+    try{ await navigator.clipboard.writeText(txt); alert("已复制"); }
+    catch(e){
+        const ta=document.getElementById("outText"); ta.select(); document.execCommand("copy"); alert("已复制（兼容模式）");
+    }
+}
+
+// ========== 导出 ==========
+function openExport(){
+    const store = getStore();
+    const jsonStr = JSON.stringify(store, null, 2);
+    document.getElementById("backupText").value = jsonStr;
+    document.getElementById("exportModal").style.display = "flex";
+}
+function copyBackup(){
+    const ta = document.getElementById("backupText");
+    ta.select();
+    try{
+        navigator.clipboard.writeText(ta.value).then(()=>alert("JSON已复制，去电脑粘贴保存为 .json"));
+    }catch(e){
+        document.execCommand("copy");
+        alert("已复制（兼容模式）");
+    }
+}
+function tryDownloadBackup(){
+    const jsonStr = document.getElementById("backupText").value;
+    const filename = "prompt_template_backup.json";
+    if('showSaveFilePicker' in window){
+        window.showSaveFilePicker({
+            suggestedName: filename,
+            types:[{description:"JSON备份", accept:{"application/json":[".json"]}}]
+        }).then(handle=>handle.createWritable()).then(w=>{
+            w.write(new Blob([jsonStr],{type:"application/json;charset=utf-8"}));
+            w.close();
+            alert("已保存");
+        }).catch(()=>alert("已取消，或本浏览器不支持，请用复制方式"));
+        return;
+    }
+    try{
+        const a=document.createElement("a");
+        a.href="data:application/json;charset=utf-8,"+encodeURIComponent(jsonStr);
+        a.download=filename;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        alert("已触发下载，请到浏览器下载记录查看");
+    }catch(e){
+        alert("本环境不支持下载，请直接复制上方JSON文本");
+    }
+}
+
+// ========== 导入 ==========
+function openImport(){
+    document.getElementById("importText").value = "";
+    document.getElementById("importModal").style.display = "flex";
+}
+function closeModal(id){ document.getElementById(id).style.display="none"; }
+
+function normalizeParam(p){
+    const def = p.default || "";
+    return {
+        name: p.name,
+        type: p.type || "text",
+        options: p.options || [],
+        default: p.type === "multiselect"
+            ? (Array.isArray(def) ? def : String(def).split(",").map(x=>x.trim()).filter(x=>x))
+            : def,
+        allow_empty: !!p.allow_empty,
+        parent_param: p.parent_param || "",
+        link_map: p.link_map || {}
+    };
+}
+function applyImport(incoming){
+    if(typeof incoming!=="object" || incoming===null){ throw new Error("格式不正确"); }
+    Object.keys(incoming).forEach(k=>{
+        incoming[k].params = (incoming[k].params||[]).map(normalizeParam);
+    });
+    const mode = confirm("【确定】合并导入（同名覆盖）\n【取消】清空原有模板后全量替换");
+    let final = mode ? Object.assign({}, getStore(), incoming) : incoming;
+    saveStore(final);
+    currentTplName="";
+    searchInput.value="";
+    document.getElementById("tplText").value="";
+    document.getElementById("outText").value="";
+    paramConfigs=[];
+    renderParamInputs();
+    renderTplDropdown("");
+    closeModal("importModal");
+    alert("导入完成！");
+}
+function importFromText(){
+    const txt = document.getElementById("importText").value.trim();
+    if(!txt){ alert("请先粘贴JSON文本"); return; }
+    try{ applyImport(JSON.parse(txt)); }
+    catch(e){ alert("JSON解析失败："+e.message); }
+}
+function importFile(event){
+    const file = event.target.files && event.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = function(e){
+        try{ applyImport(JSON.parse(e.target.result)); }
+        catch(err){ alert("导入失败："+err.message); }
+    };
+    reader.readAsText(file, "utf-8");
+    event.target.value = "";
+}
+</script>
+</body>
+</html>
